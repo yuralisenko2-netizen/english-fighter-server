@@ -1,0 +1,17 @@
+{
+  "name": "english-fighter-server",
+  "version": "1.0.0",
+  "description": "Authoritative multiplayer WebSocket server for ENGLISH FIGHTER (1v1 Duels & Round-Robin Tournaments)",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^4.21.2",
+    "socket.io": "^4.8.1"
+  }
+}
