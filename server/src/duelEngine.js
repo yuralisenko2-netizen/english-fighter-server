@@ -198,6 +198,25 @@ class DuelEngine {
     this.io.to(this.roomName).emit(event, payload);
   }
 
+  _emitPerSocket(event, buildPayload) {
+    const adapterRoom = this.io.sockets
+      && this.io.sockets.adapter
+      && this.io.sockets.adapter.rooms
+      && this.io.sockets.adapter.rooms.get(this.roomName);
+
+    if (adapterRoom && this.io.sockets.sockets) {
+      for (const sid of adapterRoom) {
+        const sock = this.io.sockets.sockets.get(sid);
+        if (!sock) continue;
+        const recipientId = (sock.data && sock.data.playerId) || null;
+        sock.emit(event, buildPayload(recipientId));
+      }
+      return;
+    }
+
+    this._emit(event, buildPayload(null));
+  }
+
   _otherSlot(slot) {
     return slot === 'A' ? 'B' : 'A';
   }
@@ -384,21 +403,25 @@ class DuelEngine {
       this._recordMistake(slot, q);
 
       const oppSlot = this._otherSlot(slot);
+      const oppId = this.slots[oppSlot].id;
       const bothMissed = this.phase === 'open' && this.answers[oppSlot] && !this.answers[oppSlot].isCorrect;
 
-      this._emit('match:wrong_answer', {
+      const wrongPayloadBase = {
         matchId: this.matchId,
         qSeq: q.qSeq,
         slot,
         playerId,
-        optionIndex,
         bothMissed: !!bothMissed,
         correctIndex: bothMissed ? q.correctIndex : null,
         tip: bothMissed ? q.tip : null,
         streaks: { ...this.streaks },
         combos: { ...this.combos },
         serverNow: now
-      });
+      };
+      this._emitPerSocket('match:wrong_answer', (recipientId) => ({
+        ...wrongPayloadBase,
+        optionIndex: (!bothMissed && recipientId === oppId) ? null : optionIndex
+      }));
 
       if (bothMissed) {
         this._clearQuestionTimers();
@@ -472,13 +495,13 @@ class DuelEngine {
       defenderOptionIndex: null
     };
 
-    this._emit('match:shot_fired', {
+    const defenderId = this.slots[defenderSlot].id;
+    const shotPayloadBase = {
       matchId: this.matchId,
       qSeq: q.qSeq,
       attackerSlot: slot,
       defenderSlot,
       attackerId: playerId,
-      optionIndex,
       elapsedSec,
       mult,
       isFastCrit,
@@ -490,7 +513,11 @@ class DuelEngine {
       streaks: { ...this.streaks },
       combos: { ...this.combos },
       serverNow: now
-    });
+    };
+    this._emitPerSocket('match:shot_fired', (recipientId) => ({
+      ...shotPayloadBase,
+      optionIndex: recipientId === defenderId ? null : optionIndex
+    }));
 
     this.shotTimerHandle = this._setTimer(() => {
       this._resolveActiveShot();
