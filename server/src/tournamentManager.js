@@ -226,6 +226,7 @@ class TournamentManager {
       id: p.id,
       name: p.name,
       heroId: p.heroId,
+      profileReady: p.profileReady !== false,
       isHost: p.id === t.hostId,
       isPlayer: !!p.isPlayer,
       connected: !!p.connected
@@ -540,6 +541,7 @@ class TournamentManager {
       id: playerId,
       name: hostName,
       heroId,
+      profileReady: true,
       isPlayer: hostPlays,
       token,
       socketId: socket.id,
@@ -585,7 +587,11 @@ class TournamentManager {
 
     const existing = this._findByToken(t, payload.reconnectToken);
     if (existing) {
-      if (payload.name) existing.name = sanitizeName(payload.name, existing.name);
+      const reconName = String(payload.name || '').trim();
+      if (reconName) {
+        existing.name = sanitizeName(reconName, existing.name);
+        existing.profileReady = true;
+      }
       if (payload.heroId && t.status === 'LOBBY') existing.heroId = sanitizeHero(payload.heroId);
       this._attachSocket(socket, t, existing);
       this._broadcast(t);
@@ -607,9 +613,13 @@ class TournamentManager {
     const playerId = `p_${generateCode(8)}`;
     const token = generateToken();
     const heroId = sanitizeHero(payload.heroId);
-    const name = sanitizeName(payload.name, heroId.charAt(0).toUpperCase() + heroId.slice(1));
     // Late joiners after tournament started enter as spectators
     const isPlayer = t.status === 'LOBBY';
+    const rawName = String(payload.name || '').trim();
+    const profileReady = rawName.length > 0 || !isPlayer;
+    const name = rawName.length > 0
+      ? sanitizeName(rawName, 'Duelist')
+      : (isPlayer ? 'Choosing name...' : 'Spectator');
 
     if (isPlayer && Array.from(t.participants.values()).filter((p) => p.isPlayer).length >= 16) {
       return cb && cb({ ok: false, error: 'Tournament is full (max 16 players).' });
@@ -619,6 +629,7 @@ class TournamentManager {
       id: playerId,
       name,
       heroId,
+      profileReady,
       isPlayer,
       token,
       socketId: socket.id,
@@ -651,7 +662,16 @@ class TournamentManager {
     if (t.status !== 'LOBBY') {
       return cb && cb({ ok: false, error: 'Profiles are locked after tournament start.' });
     }
-    if (payload.name) p.name = sanitizeName(payload.name, p.name);
+    if (typeof payload.name === 'string') {
+      const trimmed = payload.name.replace(/[\r\n\t<>]/g, '').trim().slice(0, 16);
+      if (trimmed) {
+        p.name = trimmed;
+        p.profileReady = true;
+      } else {
+        p.name = p.isPlayer ? 'Choosing name...' : 'Spectator';
+        p.profileReady = !p.isPlayer;
+      }
+    }
     if (payload.heroId) p.heroId = sanitizeHero(payload.heroId);
     if (p.id === t.hostId && typeof payload.hostPlays === 'boolean') {
       p.isPlayer = payload.hostPlays;
@@ -676,9 +696,18 @@ class TournamentManager {
       return cb && cb({ ok: false, error: 'Tournament already started.' });
     }
 
-    const playerIds = Array.from(t.participants.values())
-      .filter((p) => p.isPlayer)
-      .map((p) => p.id);
+    const players = Array.from(t.participants.values()).filter((p) => p.isPlayer);
+    const pendingConnected = players.find((p) => p.connected && p.profileReady === false);
+    if (pendingConnected) {
+      return cb && cb({ ok: false, error: 'Waiting for all players to enter their name!' });
+    }
+    for (const p of players) {
+      if (p.profileReady === false) {
+        p.name = 'Duelist';
+        p.profileReady = true;
+      }
+    }
+    const playerIds = players.map((p) => p.id);
 
     if (playerIds.length < 2) {
       return cb && cb({ ok: false, error: 'At least 2 players are needed to start.' });

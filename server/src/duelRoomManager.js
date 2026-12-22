@@ -69,6 +69,7 @@ class DuelRoomManager {
       slot: p.slot,
       name: p.name,
       heroId: p.heroId,
+      profileReady: p.profileReady !== false,
       ready: !!p.ready,
       connected: !!p.connected,
       isHost: p.id === room.hostId
@@ -124,6 +125,7 @@ class DuelRoomManager {
       slot: 'A',
       name,
       heroId,
+      profileReady: true,
       token,
       socketId: socket.id,
       ready: false,
@@ -169,7 +171,11 @@ class DuelRoomManager {
     // Seamless reconnect by token
     const existing = this._findPlayerByToken(room, payload.reconnectToken);
     if (existing) {
-      if (payload.name) existing.name = sanitizeName(payload.name, existing.name);
+      const reconName = String(payload.name || '').trim();
+      if (reconName) {
+        existing.name = sanitizeName(reconName, existing.name);
+        existing.profileReady = true;
+      }
       if (payload.heroId && room.status === 'lobby') existing.heroId = sanitizeHero(payload.heroId);
       this._attachSocket(socket, room, existing);
       this._broadcast(room);
@@ -196,13 +202,16 @@ class DuelRoomManager {
     const playerId = `p_${generateCode(8)}`;
     const token = generateToken();
     const heroId = sanitizeHero(payload.heroId);
-    const name = sanitizeName(payload.name, heroId.charAt(0).toUpperCase() + heroId.slice(1));
+    const rawName = String(payload.name || '').trim();
+    const profileReady = rawName.length > 0;
+    const name = profileReady ? sanitizeName(rawName, 'Duelist') : 'Choosing name...';
 
     const player = {
       id: playerId,
       slot,
       name,
       heroId,
+      profileReady,
       token,
       socketId: socket.id,
       ready: false,
@@ -234,7 +243,20 @@ class DuelRoomManager {
     if (room.status !== 'lobby' && room.status !== 'finished') {
       return cb && cb({ ok: false, error: 'Cannot change hero during battle.' });
     }
-    if (payload.name) player.name = sanitizeName(payload.name, player.name);
+    if (typeof payload.name === 'string') {
+      const trimmed = payload.name.replace(/[\r\n\t<>]/g, '').trim().slice(0, 16);
+      if (trimmed) {
+        player.name = trimmed;
+        player.profileReady = true;
+      } else {
+        player.name = 'Choosing name...';
+        player.profileReady = false;
+        if (player.ready) {
+          player.ready = false;
+          if (room.status === 'countdown') this._cancelCountdown(room);
+        }
+      }
+    }
     if (payload.heroId) player.heroId = sanitizeHero(payload.heroId);
     if (payload.difficulty && player.id === room.hostId) {
       room.difficulty = sanitizeDiff(payload.difficulty);
@@ -256,6 +278,9 @@ class DuelRoomManager {
     }
     if (room.status !== 'lobby' && room.status !== 'countdown') {
       return cb && cb({ ok: false, error: 'Match already in progress.' });
+    }
+    if (payload.ready && player.profileReady === false) {
+      return cb && cb({ ok: false, error: 'Please enter your duelist name first!' });
     }
 
     player.ready = !!payload.ready;
